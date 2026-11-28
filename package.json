@@ -1,0 +1,14 @@
+{
+  "name": "puddle-trouble",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "compile": "tsc -p tsconfig.json",
+    "test": "node tests/game.test.js && node tests/controls.test.js",
+    "verify:captures": "node scripts/verify-arcade.mjs"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}
