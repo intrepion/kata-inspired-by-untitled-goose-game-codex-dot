@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ES2022",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "alwaysStrict": false,
+    "outDir": ".",
+    "rootDir": ".",
+    "noEmitOnError": true
+  },
+  "include": [
+    "engine.ts",
+    "game.ts",
+    "scene3d.ts",
+    "orchard-types.d.ts"
+  ],
+  "exclude": []
+}
