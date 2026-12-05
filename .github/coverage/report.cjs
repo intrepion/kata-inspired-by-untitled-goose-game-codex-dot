@@ -15,7 +15,10 @@ for(const name of names){
 function merge(proof){
  for(const [name,item] of Object.entries(proof)){
   assert.ok(baselines[name],name);
-  for(const key of ['statementMap','fnMap','branchMap'])assert.deepEqual(item[key],baselines[name][key]);
+  // Playwright preserves undefined location fields; JSON snapshots omit them.
+  const normalized=JSON.parse(JSON.stringify(item));
+  for(const key of ['statementMap','fnMap','branchMap'])assert.deepEqual(normalized[key],baselines[name][key],name+': '+key);
+  proof[name]=normalized;
  }
  map.merge(proof);
 }
