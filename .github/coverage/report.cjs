@@ -1,0 +1,71 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),assert=require('node:assert/strict');
+const {execFileSync}=require('node:child_process'),{createRequire}=require('node:module'),http=require('node:http');
+const ts=require('typescript'),{createInstrumenter}=require('istanbul-lib-instrument'),{createCoverageMap}=require('istanbul-lib-coverage');
+const root=path.resolve(__dirname,'../..'), names=['engine.ts','game.ts','scene3d.ts'];
+const map=createCoverageMap({}), baselines={}, assets=new Map();
+const read=name=>fs.readFileSync(path.join(root,name));
+for(const name of names){
+ const tool=createInstrumenter({esModules:true,parserPlugins:['typescript']});
+ const js=tool.instrumentSync(read(name).toString('utf8'),name);
+ const empty=JSON.parse(JSON.stringify(tool.lastFileCoverage()));
+ baselines[name]=empty;map.addFileCoverage(empty);
+ assets.set('/'+name.replace(/\.ts$/,'.js'),['text/javascript',ts.transpileModule(js,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText]);
+}
+function merge(proof){
+ for(const [name,item] of Object.entries(proof)){
+  assert.ok(baselines[name],name);
+  for(const key of ['statementMap','fnMap','branchMap'])assert.deepEqual(item[key],baselines[name][key]);
+ }
+ map.merge(proof);
+}
+for(const [name,type] of [['index.html','text/html'],['style.css','text/css'],['vendor/three/three.module.min.js','text/javascript'],['vendor/three/three.core.min.js','text/javascript']]){
+ const value=[type,read(name)];assets.set('/'+name,value);
+ if(name==='index.html')assets.set('/',value);
+}
+async function run(){
+ const temp=fs.mkdtempSync(path.join(os.tmpdir(),'puddle-coverage-'));
+ const server=http.createServer((req,res)=>{
+  const asset=assets.get(new URL(req.url,'http://127.0.0.1').pathname);
+  if(req.method!=='GET'||!asset){res.writeHead(404).end();return;}
+  res.writeHead(200,{'content-type':asset[0],'cache-control':'no-store'}).end(asset[1]);
+ });
+ let browser;
+ try{
+  fs.mkdirSync(path.join(temp,'tests'));
+  for(const f of ['game.test.js','controls.test.js'])fs.writeFileSync(path.join(temp,'tests',f),read('tests/'+f));
+  for(const f of ['engine.js','game.js'])fs.writeFileSync(path.join(temp,f),assets.get('/'+f)[1]);
+  fs.writeFileSync(path.join(temp,'collect.cjs'),`
+const vm=require('node:vm'),fs=require('node:fs'),run=vm.runInNewContext;
+let observed;
+vm.runInNewContext=(code,context,...rest)=>{const result=run(code,context,...rest); if(context.__coverage__)observed=context.__coverage__;return result;};
+require('./tests/game.test.js');require('./tests/controls.test.js');
+fs.writeFileSync('coverage.json',JSON.stringify({...globalThis.__coverage__,...observed}));`);
+  process.stdout.write(execFileSync(process.execPath,['collect.cjs'],{cwd:temp,encoding:'utf8',timeout:15000}));
+  const node=JSON.parse(fs.readFileSync(path.join(temp,'coverage.json'),'utf8'));
+  assert.deepEqual(Object.keys(node).sort(),['engine.ts','game.ts']);merge(node);
+  await new Promise((resolve,reject)=>server.once('error',reject).listen(0,'127.0.0.1',resolve));
+  const origin='http://127.0.0.1:'+server.address().port;
+  const {chromium}=createRequire(path.join(root,'package.json'))('playwright');
+  browser=await chromium.launch({headless:true,args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+  const page=await browser.newPage({viewport:{width:1280,height:1000}});
+  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+  await page.goto(origin+'/?view=three',{waitUntil:'domcontentloaded'});
+  const rotate=page.getByRole('button',{name:'Rotate camera left'});
+  await rotate.waitFor({state:'visible',timeout:15000});
+  await rotate.click();await page.keyboard.press('e');
+  await page.keyboard.press('h');
+  await page.waitForFunction(()=>/HONK/i.test(document.querySelector('#message').textContent));
+  assert.deepEqual(errors,[]);
+  const live=await page.evaluate(()=>globalThis.__coverage__);
+  assert.deepEqual(Object.keys(live).sort(),names);assert.ok(Object.values(live['scene3d.ts'].s).some(n=>n>0));merge(live);
+  const select=summary=>({lines:summary.lines,branches:summary.branches});
+  console.log(JSON.stringify({scope:names,...select(map.getCoverageSummary()),byFile:Object.fromEntries(names.map(n=>[n,select(map.fileCoverageFor(n).toSummary())]))}));
+ } finally{
+  if(browser)await browser.close();
+  if(server.listening)await new Promise(resolve=>server.close(resolve));
+  fs.rmSync(temp,{recursive:true,force:true});
+ }
+}
+run().catch(error=>{console.error(error);process.exitCode=1;});
