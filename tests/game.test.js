@@ -104,3 +104,28 @@ s=game.create();s.goose.x=4;s.goose.y=4;s.items.basket.x=4.8;s.items.basket.y=4;
 assert.equal(game.hint(s),'Pick up pear');assert.equal(game.interact(s),'pick');assert.equal(s.goose.carrying,'pear');
 s=game.create();s.goose.x=4;s.goose.y=4;s.items.basket.x=4.2;s.items.basket.y=4;s.items.pear.x=4.5;s.items.pear.y=4;s.farmer.state='return';s.farmer.target='basket';
 assert.equal(game.hint(s),'Pick up pear');assert.equal(game.interact(s),'pick');assert.equal(s.goose.carrying,'pear');
+
+// Cooldown applies even while right beside an already bareheaded caretaker.
+s=game.create();Object.assign(s.goose,{x:s.farmer.x,y:s.farmer.y});
+assert.equal(game.honk(s),true);
+assert.equal(game.honk(s),false);
+assert.equal(s.farmer.wearingHat,false);
+Object.assign(s.goose,{x:s.items.hat.x,y:s.items.hat.y});
+assert.equal(game.interact(s),'pick');
+Object.assign(s.goose,{x:1,y:1});
+game.update(s,1);
+assert.equal(s.goose.running,false);
+tick(s,1);
+Object.assign(s.goose,{x:s.farmer.x,y:s.farmer.y});
+assert.equal(game.honk(s),true);
+assert.match(s.message,/caretaker heard you/i);
+assert.equal(game.facing({dx:0,dy:0}),'south');
+
+// The tap tells the player to untie a ribbon only when the beak is free.
+s=game.create();Object.assign(s.goose,{x:s.tap.x,y:s.tap.y});
+s.tap.on=true;s.items.ribbon.tied=true;
+assert.equal(game.hint(s),'Untie ribbon');
+s.goose.carrying='pear';s.items.pear.carried=true;
+assert.equal(game.hint(s),'Turn tap off');
+Object.assign(s.goose,{x:1,y:1});
+assert.equal(game.hint(s),'Drop pear');
