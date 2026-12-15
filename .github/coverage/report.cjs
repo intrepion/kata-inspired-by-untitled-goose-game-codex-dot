@@ -50,16 +50,36 @@ fs.writeFileSync('coverage.json',JSON.stringify({...globalThis.__coverage__,...o
   await new Promise((resolve,reject)=>server.once('error',reject).listen(0,'127.0.0.1',resolve));
   const origin='http://127.0.0.1:'+server.address().port;
   const {chromium}=createRequire(path.join(root,'package.json'))('playwright');
-  browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE || undefined,args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+  browser=await chromium.launch({headless:true,chromiumSandbox:process.env.PUDDLE_CHROMIUM_SANDBOX==='1',executablePath:process.env.CHROMIUM_EXECUTABLE || undefined,args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   const page=await browser.newPage({viewport:{width:1280,height:1000}});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
   await page.goto(origin+'/?view=three',{waitUntil:'domcontentloaded'});
   const rotate=page.getByRole('button',{name:'Rotate camera left'});
   await rotate.waitFor({state:'visible',timeout:15000});
-  await rotate.click();await page.keyboard.press('e');
+  await rotate.click();await page.keyboard.press('e');await page.keyboard.press('q');
   await page.keyboard.press('h');
   await page.waitForFunction(()=>/HONK/i.test(document.querySelector('#message').textContent));
+  assert.deepEqual(errors,[]);
+  // Render a real staged tap-and-carry state with the same local WebGL module.
+  const appearance=await page.evaluate(async()=>{
+    const {createScene}=await import('/scene3d.js');
+    const canvas=document.createElement('canvas');
+    canvas.width=480;canvas.height=320;
+    const scene=createScene(canvas),state=globalThis.Orchard.create();
+    scene.draw(state);
+    const idle=canvas.toDataURL();
+    Object.assign(state.goose,{x:state.items.ribbon.x,y:state.items.ribbon.y});
+    globalThis.Orchard.interact(state);
+    Object.assign(state.goose,{x:state.tap.x,y:state.tap.y});
+    globalThis.Orchard.interact(state);
+    Object.assign(state.goose,{x:state.items.basket.x,y:state.items.basket.y});
+    globalThis.Orchard.interact(state);
+    globalThis.Orchard.update(state,.05,{x:1,y:0,run:true});
+    scene.draw(state);
+    return {changed:idle!==canvas.toDataURL(),tied:state.items.ribbon.tied,carrying:state.goose.carrying,running:state.goose.running,tap:state.farmer.state==='tap'};
+  });
+  assert.deepEqual(appearance,{changed:true,tied:true,carrying:'basket',running:true,tap:true});
   assert.deepEqual(errors,[]);
   const live=await page.evaluate(()=>globalThis.__coverage__);
   assert.deepEqual(Object.keys(live).sort(),names);assert.ok(Object.values(live['scene3d.ts'].s).some(n=>n>0));merge(live);
@@ -97,6 +117,7 @@ fs.writeFileSync('coverage.json',JSON.stringify({...globalThis.__coverage__,...o
   assert.deepEqual(fallbackErrors,[]);
   merge(await fallback.evaluate(()=>globalThis.__coverage__));
   const select=summary=>({lines:summary.lines,branches:summary.branches});
+  if(process.argv[2])fs.writeFileSync(process.argv[2],JSON.stringify(map.toJSON()),{flag:'wx'});
   console.log(JSON.stringify({scope:names,...select(map.getCoverageSummary()),byFile:Object.fromEntries(names.map(n=>[n,select(map.fileCoverageFor(n).toSummary())]))}));
  } finally{
   if(browser)await browser.close();
